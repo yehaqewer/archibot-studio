@@ -10,12 +10,60 @@ import {
   Cpu,
   Save,
   Power,
+  Globe,
 } from 'lucide-react';
 import { api } from '../api.js';
 
+const PROVIDERS = [
+  {
+    id: 'gemini',
+    name: 'Google Gemini',
+    badge: 'GEMINI',
+    color: 'text-amber-300 bg-amber-500/15 border-amber-500/35',
+    keyPlaceholder: 'AIzaSy... or AQ.... (Google AI Studio key)',
+    defaultModel: 'gemini-nano-banana-2.1',
+    hint: 'Supports both AIzaSy and AQ keys from Google AI Studio.',
+  },
+  {
+    id: 'openrouter',
+    name: 'OpenRouter',
+    badge: 'OPENROUTER',
+    color: 'text-sky-300 bg-sky-500/15 border-sky-500/35',
+    keyPlaceholder: 'sk-or-v1-... (OpenRouter API key)',
+    defaultModel: 'google/gemini-2.5-flash-image-preview',
+    hint: 'One key routes to Gemini Image, FLUX, GPT-Image & more at openrouter.ai.',
+  },
+  {
+    id: 'huggingface',
+    name: 'Hugging Face (Free)',
+    badge: 'HUGGINGFACE',
+    color: 'text-yellow-300 bg-yellow-500/15 border-yellow-500/35',
+    keyPlaceholder: 'hf_... (Hugging Face Access Token)',
+    defaultModel: 'black-forest-labs/FLUX.1-schnell',
+    hint: 'Free HF token generates FLUX renders (pairs automatically with Gemini free vision!).',
+  },
+  {
+    id: 'openai-compatible',
+    name: 'Custom Router / OpenAI',
+    badge: 'CUSTOM',
+    color: 'text-purple-300 bg-purple-500/15 border-purple-500/35',
+    keyPlaceholder: 'sk-... (Gateway / Router API key)',
+    defaultModel: 'gpt-image-1',
+    hint: 'Connect OmniRoute, LiteLLM, Together, OpenAI, or any OpenAI-compatible Base URL.',
+  },
+];
+
+function getProviderMeta(id) {
+  return PROVIDERS.find((p) => p.id === id) || PROVIDERS[0];
+}
+
 export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
+  const [provider, setProvider] = useState('gemini');
   const [label, setLabel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [customModel, setCustomModel] = useState('');
+
   const [adding, setAdding] = useState(false);
   const [testingId, setTestingId] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -40,8 +88,10 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
 
   const showToast = (msg) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 2800);
+    setTimeout(() => setToastMsg(''), 3000);
   };
+
+  const activeProviderMeta = getProviderMeta(provider);
 
   const handleAddKey = async (e) => {
     e.preventDefault();
@@ -49,11 +99,19 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
     if (!apiKey.trim()) return;
     setAdding(true);
     try {
-      await api.addKey({ label: label.trim(), apiKey: apiKey.trim() });
+      await api.addKey({
+        provider,
+        label: label.trim(),
+        apiKey: apiKey.trim(),
+        baseUrl: provider === 'openai-compatible' ? baseUrl.trim() : '',
+        model: customModel.trim(),
+      });
       setLabel('');
       setApiKey('');
+      setBaseUrl('');
+      setCustomModel('');
       await onSettingsChanged();
-      showToast('Gemini API key added to pool.');
+      showToast(`${activeProviderMeta.name} key added to unified pool.`);
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -79,7 +137,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
       const res = await api.testKey(id);
       await onSettingsChanged();
       if (res.ok) {
-        showToast(`Key verified successfully using ${res.model}.`);
+        showToast(`Key verified: ${res.model}`);
       } else {
         setErrorMsg(`Key test failed: ${res.error}`);
       }
@@ -99,7 +157,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         models: { imageModel, visionModel },
       });
       await onSettingsChanged();
-      showToast('Bot routing & Gemini model settings saved.');
+      showToast('Bot routing & model settings saved.');
     } catch (err) {
       setErrorMsg(err.message);
     } finally {
@@ -115,15 +173,15 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
       <div className="rounded-2xl bg-gradient-to-br from-[#151924] to-[#10131B] border border-white/10 p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-[#E2B86B]">
-            <ShieldCheck className="w-3.5 h-3.5" /> Multi-Gemini API Key Pool
+            <ShieldCheck className="w-3.5 h-3.5" /> Multi-Provider AI Router &amp; Key Pool
           </div>
           <h2 className="text-lg font-semibold text-white mt-1">
-            Load Balance &amp; Failover Across Your Own Gemini API Keys
+            Combine Gemini, OpenRouter, Hugging Face &amp; Custom Gateways in One Pool
           </h2>
           <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-            Add multiple Gemini API keys below. You can dedicate specific keys to individual bots
-            or let the engine auto-rotate across all active keys. If one key hits a rate limit,
-            ArchiBot Studio automatically fails over to the next healthy key.
+            Add keys from multiple providers below. Assign specific keys to individual bots or
+            enable Auto-Rotate — if one key or provider hits a quota limit, ArchiBot Studio
+            automatically fails over to the next active provider in your pool.
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -145,7 +203,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
       {errorMsg && (
         <div className="rounded-xl bg-red-500/15 border border-red-500/35 px-4 py-3 text-xs text-red-300 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" />
-          {errorMsg}
+          <span className="break-all">{errorMsg}</span>
         </div>
       )}
 
@@ -154,24 +212,69 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         onSubmit={handleAddKey}
         className="rounded-2xl bg-[#11141C] border border-white/8 p-5 space-y-4"
       >
-        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-          <Plus className="w-4 h-4 text-[#E2B86B]" />
-          Add Gemini API Key to Pool
-        </h3>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Plus className="w-4 h-4 text-[#E2B86B]" />
+            Add Provider Key to Pool
+          </h3>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {PROVIDERS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setProvider(p.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                  provider === p.id
+                    ? 'bg-[#E2B86B] border-[#E2B86B] text-[#0B0D11]'
+                    : 'bg-[#0A0C11] border-white/10 text-zinc-300 hover:border-white/25'
+                }`}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-xs text-zinc-400">{activeProviderMeta.hint}</p>
+
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           <input
             type="text"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="Label (e.g. Redesign Key #1)"
+            placeholder={`Label (e.g. ${activeProviderMeta.name} #1)`}
             className="sm:col-span-4 rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2.5 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60"
           />
           <input
             type="password"
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
-            placeholder="AIzaSy... (Paste your Gemini API key)"
-            className="sm:col-span-6 rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60"
+            placeholder={activeProviderMeta.keyPlaceholder}
+            className="sm:col-span-8 rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+          {provider === 'openai-compatible' && (
+            <div className="sm:col-span-6 relative">
+              <Globe className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="Base URL (e.g. https://your-router.com/v1)"
+                className="w-full rounded-xl bg-[#0A0C11] border border-white/10 pl-8 pr-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60"
+              />
+            </div>
+          )}
+          <input
+            type="text"
+            value={customModel}
+            onChange={(e) => setCustomModel(e.target.value)}
+            placeholder={`Optional Model Override (default: ${activeProviderMeta.defaultModel})`}
+            className={`${
+              provider === 'openai-compatible' ? 'sm:col-span-4' : 'sm:col-span-10'
+            } rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60`}
           />
           <button
             type="submit"
@@ -181,8 +284,12 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
             {adding ? 'Adding...' : 'Add Key'}
           </button>
         </div>
+
         <p className="text-[11px] text-zinc-500">
-          Keys are stored locally on your machine in <code className="text-zinc-400">server/data/config.json</code> and never sent anywhere except Google&apos;s Gemini API.
+          For permanent keys on Render Free Tier, you can also set{' '}
+          <code className="text-zinc-400">GEMINI_API_KEYS</code>,{' '}
+          <code className="text-zinc-400">OPENROUTER_API_KEYS</code>, or{' '}
+          <code className="text-zinc-400">HF_API_KEYS</code> in Render Environment Variables.
         </p>
       </form>
 
@@ -190,16 +297,17 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
       <section className="rounded-2xl bg-[#11141C] border border-white/8 p-5 space-y-3">
         <h3 className="text-sm font-semibold text-white flex items-center gap-2">
           <KeyRound className="w-4 h-4 text-[#E2B86B]" />
-          Configured Gemini API Keys ({keys.length})
+          Configured Provider Keys ({keys.length})
         </h3>
 
         {keys.length === 0 ? (
           <div className="rounded-xl bg-[#0A0C11] border border-dashed border-white/10 py-10 text-center text-xs text-zinc-500">
-            No keys added yet. Paste your first Gemini API key above to start running bots.
+            No keys added yet. Add a Gemini, OpenRouter, Hugging Face, or custom OpenAI-compatible key above.
           </div>
         ) : (
           <div className="space-y-2.5">
             {keys.map((k) => {
+              const pMeta = getProviderMeta(k.provider);
               const statusColor =
                 k.status === 'healthy'
                   ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30'
@@ -219,7 +327,12 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
                   }`}
                 >
                   <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`text-[10px] font-mono font-semibold px-2 py-0.5 rounded border ${pMeta.color}`}
+                      >
+                        {pMeta.badge}
+                      </span>
                       <span className="text-sm font-semibold text-white">{k.label}</span>
                       <code className="text-[11px] text-zinc-400 bg-black/50 px-2 py-0.5 rounded border border-white/8">
                         {k.masked}
@@ -233,6 +346,8 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
                     <div className="text-[11px] font-mono text-zinc-500 flex items-center gap-3 flex-wrap">
                       <span>Runs: {k.usageCount || 0}</span>
                       <span>Errors: {k.errorCount || 0}</span>
+                      {k.model && <span className="text-zinc-300">Model: {k.model}</span>}
+                      {k.baseUrl && <span className="text-zinc-400 truncate max-w-xs">{k.baseUrl}</span>}
                       {k.lastUsedAt && (
                         <span>
                           Last used: {new Date(k.lastUsedAt).toLocaleTimeString()}
@@ -291,11 +406,11 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Cpu className="w-4 h-4 text-[#E2B86B]" />
-            Per-Bot Key Routing &amp; Gemini Models
+            Per-Bot Key Routing &amp; Default Gemini Models
           </h3>
           <p className="text-xs text-zinc-400 mt-1">
-            Assign each bot its own dedicated Gemini API key, or choose Auto-Rotate to distribute
-            requests across all active keys automatically.
+            Pin each bot to a specific provider key (with automatic failover to the rest of the
+            pool) or choose Auto-Rotate across all active keys.
           </p>
         </div>
 
@@ -314,12 +429,12 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
                 onChange={(e) =>
                   setRouting((prev) => ({ ...prev, [bot.id]: e.target.value }))
                 }
-                className="sm:w-72 rounded-lg bg-[#090B0F] border border-white/12 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#E2B86B]/60"
+                className="sm:w-80 rounded-lg bg-[#090B0F] border border-white/12 px-3 py-2 text-xs text-white focus:outline-none focus:border-[#E2B86B]/60"
               >
-                <option value="auto">Auto-Rotate Pool (Round-Robin + Failover)</option>
+                <option value="auto">Auto-Rotate Pool (All Providers + Failover)</option>
                 {keys.map((k) => (
                   <option key={k.id} value={k.id}>
-                    Pin to: {k.label} ({k.masked})
+                    Pin to: [{getProviderMeta(k.provider).badge}] {k.label} ({k.masked})
                   </option>
                 ))}
               </select>
@@ -330,7 +445,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-white/8">
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-              Gemini Image Generation Model
+              Default Gemini Image Model
             </label>
             <input
               type="text"
@@ -338,9 +453,6 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
               onChange={(e) => setImageModel(e.target.value)}
               className="w-full rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#E2B86B]/60"
             />
-            <p className="text-[11px] text-zinc-500 mt-1">
-              Recommended: <code>gemini-nano-banana-2.1</code> (fast) or <code>gemini-nano-banana-3</code> (flagship)
-            </p>
             <div className="flex flex-wrap gap-1.5 mt-2">
               {['gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'gemini-3.1-flash-lite-image'].map((preset) => (
                 <button
@@ -360,7 +472,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-              Gemini Vision / Design Brief Model
+              Default Gemini Vision / Brief Model
             </label>
             <input
               type="text"
@@ -369,7 +481,7 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
               className="w-full rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#E2B86B]/60"
             />
             <p className="text-[11px] text-zinc-500 mt-1">
-              Used for room schedules, design notes &amp; key health checks
+              Works on Free Tier! Also powers house photo analysis when failing over to Hugging Face FLUX.
             </p>
           </div>
         </div>

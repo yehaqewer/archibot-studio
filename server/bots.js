@@ -177,6 +177,230 @@ function isModelNotFoundError(err) {
   );
 }
 
+function extractDataUriParts(dataUri) {
+  const match = String(dataUri || '').match(/^data:([^;]+);base64,(.+)$/);
+  if (!match) return null;
+  return { mime: match[1], base64: match[2] };
+}
+
+async function fetchImageUrlToBase64(url) {
+  if (url.startsWith('data:')) {
+    const parsed = extractDataUriParts(url);
+    if (parsed) return parsed;
+  }
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Failed to fetch generated image URL (${res.status})`);
+  const mime = res.headers.get('content-type') || 'image/png';
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { mime, base64: buf.toString('base64') };
+}
+
+async function runOpenAICompatibleOrOpenRouter({
+  baseUrl,
+  apiKey,
+  model,
+  prompt,
+  inputBase64,
+  inputMimeType,
+  extraHeaders = {},
+}) {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const contentParts = [{ type: 'text', text: prompt }];
+  if (inputBase64) {
+    contentParts.unshift({
+      type: 'image_url',
+      image_url: { url: `data:${inputMimeType || 'image/jpeg'};base64,${inputBase64}` },
+    });
+  }
+
+  // 1) Try multimodal /chat/completions first (works with OpenRouter & multimodal gateways)
+  const chatRes = await fetch(`${cleanBase}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      ...extraHeaders,
+    },
+    body: JSON.stringify({
+      model,
+      modalities: ['image', 'text'],
+      messages: [{ role: 'user', content: contentParts }],
+    }),
+  });
+
+  if (chatRes.ok) {
+    const data = await chatRes.json();
+    const msg = data.choices?.[0]?.message || {};
+    let imageBase64 = null;
+    let imageMime = 'image/png';
+    let summaryText = '';
+
+    // OpenRouter format: message.images = [{ type: 'image_url', image_url: { url: 'data:...' } }]
+    if (Array.isArray(msg.images) && msg.images.length > 0) {
+      const imgUrl = msg.images[0]?.image_url?.url || msg.images[0]?.url;
+      if (imgUrl) {
+        const parsed = await fetchImageUrlToBase64(imgUrl);
+        imageBase64 = parsed.base64;
+        imageMime = parsed.mime;
+      }
+    }
+
+    if (typeof msg.content === 'string') {
+      summaryText = msg.content.trim();
+      // Some gateways embed a markdown image data URI or URL in content
+      if (!imageBase64) {
+        const dataMatch = msg.content.match(/data:image\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=]+/);
+        if (dataMatch) {
+          const parsed = extractDataUriParts(dataMatch[0]);
+          if (parsed) {
+            imageBase64 = parsed.base64;
+            imageMime = parsed.mime;
+            summaryText = summaryText.replace(dataMatch[0], '').trim();
+          }
+        }
+      }
+    } else if (Array.isArray(msg.content)) {
+      const texts = [];
+      for (const part of msg.content) {
+        if (part.type === 'text' && part.text) texts.push(part.text);
+        if (!imageBase64 && part.type === 'image_url' && part.image_url?.url) {
+          const parsed = await fetchImageUrlToBase64(part.image_url.url);
+          imageBase64 = parsed.base64;
+          imageMime = parsed.mime;
+        }
+      }
+      summaryText = texts.join('\n').trim();
+    }
+
+    if (imageBase64) {
+      return {
+        imageBase64,
+        imageMime,
+        summaryText: summaryText || `Generated with ${model}.`,
+        usedModel: model,
+      };
+    }
+  } else {
+    const errBody = await chatRes.text().catch(() => '');
+    // If OpenRouter failed directly, surface the real error
+    if (cleanBase.includes('openrouter.ai')) {
+      throw new Error(`OpenRouter (${chatRes.status}): ${errBody.slice(0, 220)}`);
+    }
+  }
+
+  // 2) Fallback for standard OpenAI-compatible image gateways: /images/generations
+  const imgRes = await fetch(`${cleanBase}/images/generations`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      ...extraHeaders,
+    },
+    body: JSON.stringify({
+      model,
+      prompt: prompt.slice(0, 3800),
+      n: 1,
+      size: '1024x1024',
+      response_format: 'b64_json',
+    }),
+  });
+
+  if (!imgRes.ok) {
+    const errText = await imgRes.text().catch(() => '');
+    throw new Error(`Gateway image error (${imgRes.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const imgData = await imgRes.json();
+  const first = imgData.data?.[0];
+  if (first?.b64_json) {
+    return {
+      imageBase64: first.b64_json,
+      imageMime: 'image/png',
+      summaryText: first.revised_prompt || `Generated with ${model}.`,
+      usedModel: model,
+    };
+  }
+  if (first?.url) {
+    const parsed = await fetchImageUrlToBase64(first.url);
+    return {
+      imageBase64: parsed.base64,
+      imageMime: parsed.mime,
+      summaryText: first.revised_prompt || `Generated with ${model}.`,
+      usedModel: model,
+    };
+  }
+
+  throw new Error(`Model "${model}" did not return an image.`);
+}
+
+async function runHuggingFaceImage({ apiKey, model, prompt, inputBase64, inputMimeType, config }) {
+  const targetModel = model || 'black-forest-labs/FLUX.1-schnell';
+  let finalPrompt = prompt;
+
+  // If a raw house photo was uploaded, try to describe it using any enabled Gemini free-tier text/vision key first
+  if (inputBase64) {
+    const geminiKey = config.keys?.find((k) => k.enabled && (k.provider || 'gemini') === 'gemini');
+    if (geminiKey) {
+      try {
+        const { GoogleGenAI } = await import('@google/genai');
+        const visionAi = new GoogleGenAI({ apiKey: geminiKey.apiKey });
+        const vModel = config.models?.visionModel || 'gemini-3.5-flash-lite';
+        const vRes = await visionAi.models.generateContent({
+          model: vModel,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: inputMimeType || 'image/jpeg',
+                    data: inputBase64,
+                  },
+                },
+                {
+                  text: `Describe this exact house/room's structure, camera angle, roofline, windows, and layout in 3 concise sentences, then rewrite a single vivid photorealistic image-generation prompt to fulfill this request:\n${prompt}`,
+                },
+              ],
+            },
+          ],
+        });
+        if (vRes.text?.trim()) {
+          finalPrompt = vRes.text.trim();
+        }
+      } catch {
+        // Proceed with original prompt
+      }
+    }
+  }
+
+  const res = await fetch(
+    `https://router.huggingface.co/hf-inference/models/${targetModel}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'image/png',
+      },
+      body: JSON.stringify({ inputs: finalPrompt.slice(0, 1800) }),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Hugging Face (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const mime = res.headers.get('content-type') || 'image/png';
+  const buf = Buffer.from(await res.arrayBuffer());
+  return {
+    imageBase64: buf.toString('base64'),
+    imageMime: mime,
+    summaryText: `Generated via Hugging Face Inference (${targetModel}).\n\nPrompt Brief:\n${finalPrompt.slice(0, 500)}`,
+    usedModel: targetModel,
+  };
+}
+
 export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, options, onProgress }) {
   const bot = getBotById(botId);
   if (!bot) throw new Error(`Unknown bot: ${botId}`);
@@ -185,126 +409,173 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
     throw new Error(`${bot.name} requires an uploaded house/room image.`);
   }
 
-  onProgress?.('Preparing architectural brief & selecting Gemini API key...');
+  onProgress?.('Preparing architectural brief & selecting active AI provider...');
 
   const hasImage = Boolean(inputFilePath && fs.existsSync(inputFilePath));
   const prompt = buildBotPrompt(botId, options, hasImage);
 
+  let inputBase64 = null;
   const parts = [{ text: prompt }];
   if (hasImage) {
     const imageBytes = fs.readFileSync(inputFilePath);
+    inputBase64 = imageBytes.toString('base64');
     parts.unshift({
       inlineData: {
         mimeType: inputMimeType || 'image/jpeg',
-        data: imageBytes.toString('base64'),
+        data: inputBase64,
       },
     });
   }
 
-  onProgress?.(`Dispatching to ${bot.name} (Gemini Image Engine)...`);
+  onProgress?.(`Dispatching to ${bot.name} via Multi-Provider Router...`);
 
-  const { result, usedKey } = await executeWithKeyPool(botId, async ({ ai, config }) => {
-    const preferredModel = config.models?.imageModel || 'gemini-nano-banana-2.1';
-    const fallbackModels = config.models?.fallbackImageModels || [
-      'gemini-nano-banana-2.1',
-      'gemini-3.1-flash-image',
-      'gemini-nano-banana-3',
-      'gemini-3.1-flash-lite-image',
-      'gemini-2.5-flash-image',
-    ];
-    const modelsToTry = Array.from(new Set([preferredModel, ...fallbackModels]));
-
-    let lastModelErr = null;
-    let response = null;
-    let usedModel = preferredModel;
-
-    for (const modelName of modelsToTry) {
-      try {
-        usedModel = modelName;
-        response = await ai.models.generateContent({
-          model: modelName,
-          contents: [{ role: 'user', parts }],
-          config: {
-            responseModalities: ['TEXT', 'IMAGE'],
+  const { result, usedKey } = await executeWithKeyPool(
+    botId,
+    async ({ ai, keyRecord, provider, config }) => {
+      if (provider === 'openrouter') {
+        const model = keyRecord.model || 'google/gemini-2.5-flash-image-preview';
+        return runOpenAICompatibleOrOpenRouter({
+          baseUrl: 'https://openrouter.ai/api/v1',
+          apiKey: keyRecord.apiKey,
+          model,
+          prompt,
+          inputBase64,
+          inputMimeType,
+          extraHeaders: {
+            'HTTP-Referer': 'https://archibot-studio.onrender.com',
+            'X-Title': 'ArchiBot Studio',
           },
         });
-        break;
-      } catch (err) {
-        lastModelErr = err;
-        if (isModelNotFoundError(err)) {
-          continue;
-        }
-        throw err;
       }
-    }
 
-    if (!response) {
-      throw lastModelErr || new Error('Image generation failed across configured models.');
-    }
-
-    const candidates = response.candidates || [];
-    const responseParts = candidates[0]?.content?.parts || [];
-
-    let imageBase64 = null;
-    let imageMime = 'image/png';
-    const textChunks = [];
-
-    for (const part of responseParts) {
-      if (part.inlineData?.data && !imageBase64) {
-        imageBase64 = part.inlineData.data;
-        imageMime = part.inlineData.mimeType || 'image/png';
-      } else if (part.text) {
-        textChunks.push(part.text);
-      }
-    }
-
-    if (!imageBase64) {
-      throw new Error(
-        `Model "${usedModel}" returned text but no generated image. Try another image model in Settings (e.g. gemini-2.5-flash-image).`
-      );
-    }
-
-    let summaryText = textChunks.join('\n').trim();
-
-    // If the image model didn't return detailed architectural notes, generate a quick brief with the vision model
-    if (summaryText.length < 40) {
-      try {
-        const visionModel = config.models?.visionModel || 'gemini-3.5-flash-lite';
-        const briefRes = await ai.models.generateContent({
-          model: visionModel,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: imageMime,
-                    data: imageBase64,
-                  },
-                },
-                {
-                  text:
-                    botId === 'floor-plan'
-                      ? 'Provide a concise, well-structured architectural room schedule and layout rationale for this generated floor plan (bullet points, estimated room sizes, zoning notes).'
-                      : 'Provide a concise, well-structured architectural design summary for this rendered home/room (key upgrades, materials palette, and lighting highlights in 4-6 bullet points).',
-                },
-              ],
-            },
-          ],
+      if (provider === 'huggingface') {
+        return runHuggingFaceImage({
+          apiKey: keyRecord.apiKey,
+          model: keyRecord.model || 'black-forest-labs/FLUX.1-schnell',
+          prompt,
+          inputBase64,
+          inputMimeType,
+          config,
         });
-        summaryText = briefRes.text?.trim() || summaryText;
-      } catch {
-        // Non-fatal: image is already generated
       }
-    }
 
-    return {
-      imageBase64,
-      imageMime,
-      summaryText,
-      usedModel,
-    };
-  });
+      if (provider === 'openai-compatible') {
+        const baseUrl = keyRecord.baseUrl;
+        if (!baseUrl) throw new Error('Custom provider is missing its Base URL.');
+        const model = keyRecord.model || 'gpt-image-1';
+        return runOpenAICompatibleOrOpenRouter({
+          baseUrl,
+          apiKey: keyRecord.apiKey,
+          model,
+          prompt,
+          inputBase64,
+          inputMimeType,
+        });
+      }
+
+      // Default: Google Gemini API
+      const preferredModel =
+        keyRecord.model || config.models?.imageModel || 'gemini-nano-banana-2.1';
+      const fallbackModels = config.models?.fallbackImageModels || [
+        'gemini-nano-banana-2.1',
+        'gemini-3.1-flash-image',
+        'gemini-nano-banana-3',
+        'gemini-3.1-flash-lite-image',
+        'gemini-2.5-flash-image',
+      ];
+      const modelsToTry = Array.from(new Set([preferredModel, ...fallbackModels]));
+
+      let lastModelErr = null;
+      let response = null;
+      let usedModel = preferredModel;
+
+      for (const modelName of modelsToTry) {
+        try {
+          usedModel = modelName;
+          response = await ai.models.generateContent({
+            model: modelName,
+            contents: [{ role: 'user', parts }],
+            config: {
+              responseModalities: ['TEXT', 'IMAGE'],
+            },
+          });
+          break;
+        } catch (err) {
+          lastModelErr = err;
+          if (isModelNotFoundError(err)) {
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (!response) {
+        throw lastModelErr || new Error('Image generation failed across configured models.');
+      }
+
+      const candidates = response.candidates || [];
+      const responseParts = candidates[0]?.content?.parts || [];
+
+      let imageBase64 = null;
+      let imageMime = 'image/png';
+      const textChunks = [];
+
+      for (const part of responseParts) {
+        if (part.inlineData?.data && !imageBase64) {
+          imageBase64 = part.inlineData.data;
+          imageMime = part.inlineData.mimeType || 'image/png';
+        } else if (part.text) {
+          textChunks.push(part.text);
+        }
+      }
+
+      if (!imageBase64) {
+        throw new Error(
+          `Model "${usedModel}" returned text but no generated image. Try another image model in Settings.`
+        );
+      }
+
+      let summaryText = textChunks.join('\n').trim();
+
+      if (summaryText.length < 40) {
+        try {
+          const visionModel = config.models?.visionModel || 'gemini-3.5-flash-lite';
+          const briefRes = await ai.models.generateContent({
+            model: visionModel,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: imageMime,
+                      data: imageBase64,
+                    },
+                  },
+                  {
+                    text:
+                      botId === 'floor-plan'
+                        ? 'Provide a concise, well-structured architectural room schedule and layout rationale for this generated floor plan (bullet points, estimated room sizes, zoning notes).'
+                        : 'Provide a concise, well-structured architectural design summary for this rendered home/room (key upgrades, materials palette, and lighting highlights in 4-6 bullet points).',
+                  },
+                ],
+              },
+            ],
+          });
+          summaryText = briefRes.text?.trim() || summaryText;
+        } catch {
+          // Non-fatal
+        }
+      }
+
+      return {
+        imageBase64,
+        imageMime,
+        summaryText,
+        usedModel,
+      };
+    }
+  );
 
   onProgress?.('Saving high-resolution output to Studio workspace...');
 

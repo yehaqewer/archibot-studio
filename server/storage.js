@@ -62,34 +62,61 @@ export function loadConfig() {
   }
 
   // Merge any env keys that are not yet stored
-  const envRaw = [
-    process.env.GEMINI_API_KEYS || '',
-    process.env.GEMINI_API_KEY || '',
-  ]
-    .join(',')
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
+  const envSources = [
+    {
+      provider: 'gemini',
+      prefix: 'Env Gemini Key',
+      raw: [process.env.GEMINI_API_KEYS || '', process.env.GEMINI_API_KEY || ''].join(','),
+    },
+    {
+      provider: 'openrouter',
+      prefix: 'Env OpenRouter Key',
+      raw: [process.env.OPENROUTER_API_KEYS || '', process.env.OPENROUTER_API_KEY || ''].join(','),
+    },
+    {
+      provider: 'huggingface',
+      prefix: 'Env HuggingFace Key',
+      raw: [process.env.HF_API_KEYS || '', process.env.HF_TOKEN || ''].join(','),
+    },
+  ];
 
   let changed = false;
-  envRaw.forEach((rawKey, idx) => {
-    if (!config.keys.some((k) => k.apiKey === rawKey)) {
-      config.keys.push({
-        id: uuidv4(),
-        label: `Env Gemini Key ${idx + 1}`,
-        apiKey: rawKey,
-        enabled: true,
-        source: 'env',
-        usageCount: 0,
-        errorCount: 0,
-        lastUsedAt: null,
-        lastError: null,
-        status: 'untested',
-        createdAt: new Date().toISOString(),
-      });
+  for (const src of envSources) {
+    const keysList = src.raw
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
+
+    keysList.forEach((rawKey, idx) => {
+      if (!config.keys.some((k) => k.apiKey === rawKey)) {
+        config.keys.push({
+          id: uuidv4(),
+          label: `${src.prefix} ${idx + 1}`,
+          provider: src.provider,
+          baseUrl: '',
+          model: '',
+          apiKey: rawKey,
+          enabled: true,
+          source: 'env',
+          usageCount: 0,
+          errorCount: 0,
+          lastUsedAt: null,
+          lastError: null,
+          status: 'untested',
+          createdAt: new Date().toISOString(),
+        });
+        changed = true;
+      }
+    });
+  }
+
+  // Ensure legacy keys have provider field
+  for (const k of config.keys) {
+    if (!k.provider) {
+      k.provider = 'gemini';
       changed = true;
     }
-  });
+  }
 
   if (changed || !fs.existsSync(CONFIG_FILE)) {
     saveConfig(config);

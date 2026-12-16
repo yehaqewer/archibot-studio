@@ -140,6 +140,9 @@ app.get('/api/settings', (_req, res) => {
     keys: config.keys.map((k) => ({
       id: k.id,
       label: k.label,
+      provider: k.provider || 'gemini',
+      baseUrl: k.baseUrl || '',
+      model: k.model || '',
       masked: maskApiKey(k.apiKey),
       enabled: k.enabled,
       source: k.source || 'ui',
@@ -156,20 +159,46 @@ app.get('/api/settings', (_req, res) => {
 });
 
 app.post('/api/keys', (req, res) => {
-  const { label, apiKey } = req.body || {};
+  const { label, apiKey, provider, baseUrl, model } = req.body || {};
   const trimmedKey = String(apiKey || '').trim();
-  if (!trimmedKey || trimmedKey.length < 15) {
-    return res.status(400).json({ error: 'Please enter a valid Gemini API key.' });
+  const validProviders = ['gemini', 'openrouter', 'huggingface', 'openai-compatible'];
+  const normalizedProvider = validProviders.includes(provider) ? provider : 'gemini';
+
+  if (!trimmedKey || trimmedKey.length < 8) {
+    return res.status(400).json({ error: 'Please enter a valid API key / token.' });
+  }
+
+  const trimmedBaseUrl = String(baseUrl || '').trim();
+  if (normalizedProvider === 'openai-compatible' && !trimmedBaseUrl) {
+    return res
+      .status(400)
+      .json({ error: 'Base URL is required for Custom OpenAI-Compatible providers (e.g. https://api.openai.com/v1).' });
   }
 
   const config = loadConfig();
-  if (config.keys.some((k) => k.apiKey === trimmedKey)) {
+  if (
+    config.keys.some(
+      (k) => k.apiKey === trimmedKey && (k.provider || 'gemini') === normalizedProvider
+    )
+  ) {
     return res.status(409).json({ error: 'This API key is already in your pool.' });
   }
 
+  const defaultLabelPrefix =
+    normalizedProvider === 'openrouter'
+      ? 'OpenRouter Key'
+      : normalizedProvider === 'huggingface'
+        ? 'Hugging Face Token'
+        : normalizedProvider === 'openai-compatible'
+          ? 'Custom Gateway'
+          : 'Gemini Key';
+
   const newKey = {
     id: uuidv4(),
-    label: String(label || '').trim() || `Gemini Key ${config.keys.length + 1}`,
+    label: String(label || '').trim() || `${defaultLabelPrefix} ${config.keys.length + 1}`,
+    provider: normalizedProvider,
+    baseUrl: trimmedBaseUrl,
+    model: String(model || '').trim(),
     apiKey: trimmedKey,
     enabled: true,
     source: 'ui',
