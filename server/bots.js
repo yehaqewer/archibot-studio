@@ -204,10 +204,13 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
   onProgress?.(`Dispatching to ${bot.name} (Gemini Image Engine)...`);
 
   const { result, usedKey } = await executeWithKeyPool(botId, async ({ ai, config }) => {
-    const preferredModel = config.models?.imageModel || 'gemini-2.5-flash-image';
+    const preferredModel = config.models?.imageModel || 'gemini-nano-banana-2.1';
     const fallbackModels = config.models?.fallbackImageModels || [
+      'gemini-nano-banana-2.1',
+      'gemini-3.1-flash-image',
+      'gemini-nano-banana-3',
+      'gemini-3.1-flash-lite-image',
       'gemini-2.5-flash-image',
-      'gemini-2.0-flash-exp-image-generation',
     ];
     const modelsToTry = Array.from(new Set([preferredModel, ...fallbackModels]));
 
@@ -266,7 +269,7 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
     // If the image model didn't return detailed architectural notes, generate a quick brief with the vision model
     if (summaryText.length < 40) {
       try {
-        const visionModel = config.models?.visionModel || 'gemini-2.5-flash';
+        const visionModel = config.models?.visionModel || 'gemini-3.5-flash-lite';
         const briefRes = await ai.models.generateContent({
           model: visionModel,
           contents: [

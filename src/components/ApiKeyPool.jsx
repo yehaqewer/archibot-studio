@@ -23,18 +23,18 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
 
   const [routing, setRouting] = useState(settings?.routing || {});
   const [imageModel, setImageModel] = useState(
-    settings?.models?.imageModel || 'gemini-2.5-flash-image'
+    settings?.models?.imageModel || 'gemini-nano-banana-2.1'
   );
   const [visionModel, setVisionModel] = useState(
-    settings?.models?.visionModel || 'gemini-2.5-flash'
+    settings?.models?.visionModel || 'gemini-3.5-flash-lite'
   );
   const [savingRouting, setSavingRouting] = useState(false);
 
   useEffect(() => {
     if (settings) {
       setRouting(settings.routing || {});
-      setImageModel(settings.models?.imageModel || 'gemini-2.5-flash-image');
-      setVisionModel(settings.models?.visionModel || 'gemini-2.5-flash');
+      setImageModel(settings.models?.imageModel || 'gemini-nano-banana-2.1');
+      setVisionModel(settings.models?.visionModel || 'gemini-3.5-flash-lite');
     }
   }, [settings]);
 
@@ -339,8 +339,24 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
               className="w-full rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#E2B86B]/60"
             />
             <p className="text-[11px] text-zinc-500 mt-1">
-              Default: <code>gemini-2.5-flash-image</code> (auto-falls back if unavailable)
+              Recommended: <code>gemini-nano-banana-2.1</code> (fast) or <code>gemini-nano-banana-3</code> (flagship)
             </p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {['gemini-nano-banana-2.1', 'gemini-nano-banana-3', 'gemini-3.1-flash-lite-image'].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setImageModel(preset)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono border transition cursor-pointer ${
+                    imageModel === preset
+                      ? 'bg-[#E2B86B]/20 border-[#E2B86B]/60 text-[#F7DFAC]'
+                      : 'bg-[#0A0C11] border-white/10 text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
           </div>
           <div>
             <label className="block text-xs font-medium text-zinc-400 mb-1.5">

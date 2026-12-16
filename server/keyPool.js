@@ -28,10 +28,6 @@ function getOrderedCandidateKeys(config, botId) {
 }
 
 function createGenAIClient(apiKey) {
-  // Vertex AI Express Mode API keys start with "AQ."
-  if (apiKey && apiKey.startsWith('AQ.')) {
-    return new GoogleGenAI({ vertexai: true, apiKey });
-  }
   return new GoogleGenAI({ apiKey });
 }
 
@@ -114,7 +110,7 @@ export async function testSingleApiKey(keyId) {
   }
 
   const ai = createGenAIClient(keyRecord.apiKey);
-  const model = config.models?.visionModel || 'gemini-2.5-flash';
+  const model = config.models?.visionModel || 'gemini-3.5-flash-lite';
 
   try {
     const res = await ai.models.generateContent({

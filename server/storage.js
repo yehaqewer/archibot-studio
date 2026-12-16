@@ -30,11 +30,14 @@ const DEFAULT_CONFIG = {
     'interior-staging': 'auto',
   },
   models: {
-    imageModel: 'gemini-2.5-flash-image',
-    visionModel: 'gemini-2.5-flash',
+    imageModel: process.env.GEMINI_IMAGE_MODEL || 'gemini-nano-banana-2.1',
+    visionModel: process.env.GEMINI_VISION_MODEL || 'gemini-3.5-flash-lite',
     fallbackImageModels: [
+      'gemini-nano-banana-2.1',
+      'gemini-3.1-flash-image',
+      'gemini-nano-banana-3',
+      'gemini-3.1-flash-lite-image',
       'gemini-2.5-flash-image',
-      'gemini-2.0-flash-exp-image-generation',
     ],
   },
 };
