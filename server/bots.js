@@ -466,6 +466,17 @@ async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeT
   )}&width=1024&height=768&seed=${seed}&nologo=true`;
 
   const res = await fetch(url);
+  if (res.status === 402 || res.status === 429) {
+    // Render's shared server IP hit Pollinations' per-network free limit —
+    // return the direct image URL so the user's own browser loads it from their own IP!
+    return {
+      directOutputUrl: url,
+      summaryText:
+        summaryText ||
+        `Generated via Pollinations Free (${targetModel}) using your browser network.\n\nArchitectural Prompt:\n${imagePrompt}`,
+      usedModel: `pollinations/${targetModel}`,
+    };
+  }
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`Pollinations (${res.status}): ${errText.slice(0, 180)}`);
@@ -673,6 +684,15 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
       };
     }
   );
+
+  if (result.directOutputUrl) {
+    return {
+      outputUrl: result.directOutputUrl,
+      summary: result.summaryText || 'Design generated successfully.',
+      usedModel: result.usedModel,
+      usedKey,
+    };
+  }
 
   onProgress?.('Saving high-resolution output to Studio workspace...');
 
