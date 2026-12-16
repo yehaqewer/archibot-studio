@@ -453,7 +453,13 @@ async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeT
     }
   }
 
-  const encoded = encodeURIComponent(imagePrompt.slice(0, 700));
+  // Sanitize prompt for URL path segment (slashes/newlines cause 404 on Pollinations)
+  const safePrompt = imagePrompt
+    .replace(/[^a-zA-Z0-9 ,.-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 380);
+  const encoded = encodeURIComponent(safePrompt || 'modern minimalist house architectural render');
   const seed = Math.floor(Math.random() * 1000000);
   const url = `https://image.pollinations.ai/prompt/${encoded}?model=${encodeURIComponent(
     targetModel
