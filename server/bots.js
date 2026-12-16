@@ -334,10 +334,21 @@ async function runOpenAICompatibleOrOpenRouter({
 }
 
 async function runHuggingFaceImage({ apiKey, model, prompt, inputBase64, inputMimeType, config }) {
-  const targetModel = model || 'black-forest-labs/FLUX.1-schnell';
+  const { InferenceClient } = await import('@huggingface/inference');
+  const client = new InferenceClient(apiKey);
+  const preferred = model || 'black-forest-labs/FLUX.1-schnell';
+  const candidates = Array.from(
+    new Set([
+      preferred,
+      'black-forest-labs/FLUX.1-schnell',
+      'black-forest-labs/FLUX.1-dev',
+      'stabilityai/stable-diffusion-xl-base-1.0',
+    ])
+  );
+
   let finalPrompt = prompt;
 
-  // If a raw house photo was uploaded, try to describe it using any enabled Gemini free-tier text/vision key first
+  // If a raw house photo was uploaded, describe it using any enabled Gemini free-tier text/vision key first
   if (inputBase64) {
     const geminiKey = config.keys?.find((k) => k.enabled && (k.provider || 'gemini') === 'gemini');
     if (geminiKey) {
@@ -373,32 +384,28 @@ async function runHuggingFaceImage({ apiKey, model, prompt, inputBase64, inputMi
     }
   }
 
-  const res = await fetch(
-    `https://router.huggingface.co/hf-inference/models/${targetModel}`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-        Accept: 'image/png',
-      },
-      body: JSON.stringify({ inputs: finalPrompt.slice(0, 1800) }),
+  let lastErr = null;
+  for (const targetModel of candidates) {
+    try {
+      const blob = await client.textToImage({
+        model: targetModel,
+        inputs: finalPrompt.slice(0, 1800),
+        provider: 'auto',
+      });
+      const mime = blob.type || 'image/png';
+      const buf = Buffer.from(await blob.arrayBuffer());
+      return {
+        imageBase64: buf.toString('base64'),
+        imageMime: mime,
+        summaryText: `Generated via Hugging Face Inference Providers (${targetModel}).\n\nPrompt Brief:\n${finalPrompt.slice(0, 500)}`,
+        usedModel: targetModel,
+      };
+    } catch (err) {
+      lastErr = err;
     }
-  );
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Hugging Face (${res.status}): ${errText.slice(0, 220)}`);
   }
 
-  const mime = res.headers.get('content-type') || 'image/png';
-  const buf = Buffer.from(await res.arrayBuffer());
-  return {
-    imageBase64: buf.toString('base64'),
-    imageMime: mime,
-    summaryText: `Generated via Hugging Face Inference (${targetModel}).\n\nPrompt Brief:\n${finalPrompt.slice(0, 500)}`,
-    usedModel: targetModel,
-  };
+  throw new Error(`Hugging Face Inference Providers failed: ${lastErr?.message || 'Unknown error'}`);
 }
 
 export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, options, onProgress }) {
