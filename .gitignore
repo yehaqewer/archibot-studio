@@ -1,0 +1,7 @@
+node_modules
+dist
+.env
+server/data/config.json
+server/data/jobs.json
+server/uploads/*
+!server/uploads/.gitkeep
