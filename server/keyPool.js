@@ -27,6 +27,14 @@ function getOrderedCandidateKeys(config, botId) {
   return [...enabledKeys.slice(start), ...enabledKeys.slice(0, start)];
 }
 
+function createGenAIClient(apiKey) {
+  // Vertex AI Express Mode API keys start with "AQ."
+  if (apiKey && apiKey.startsWith('AQ.')) {
+    return new GoogleGenAI({ vertexai: true, apiKey });
+  }
+  return new GoogleGenAI({ apiKey });
+}
+
 /**
  * Execute a Gemini operation using the multi-key pool with automatic failover.
  * `operation` receives ({ ai, keyRecord, config }) and should return a result.
@@ -45,7 +53,7 @@ export async function executeWithKeyPool(botId, operation) {
 
   for (let i = 0; i < candidates.length; i++) {
     const keyRecord = candidates[i];
-    const ai = new GoogleGenAI({ apiKey: keyRecord.apiKey });
+    const ai = createGenAIClient(keyRecord.apiKey);
 
     try {
       const result = await operation({ ai, keyRecord, config });
@@ -105,7 +113,7 @@ export async function testSingleApiKey(keyId) {
     throw new Error('API key not found.');
   }
 
-  const ai = new GoogleGenAI({ apiKey: keyRecord.apiKey });
+  const ai = createGenAIClient(keyRecord.apiKey);
   const model = config.models?.visionModel || 'gemini-2.5-flash';
 
   try {
