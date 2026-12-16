@@ -408,13 +408,13 @@ async function runHuggingFaceImage({ apiKey, model, prompt, inputBase64, inputMi
   throw new Error(`Hugging Face Inference Providers failed: ${lastErr?.message || 'Unknown error'}`);
 }
 
-async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeType, botId, config }) {
-  const targetModel = model || 'flux';
-  let imagePrompt = prompt.split('\n\nAfter generating')[0].split('\n\nIn addition to')[0].split('\n\nAlso provide')[0];
+async function buildVisionEnhancedPrompt({ prompt, inputBase64, inputMimeType, botId, config }) {
+  let imagePrompt = prompt
+    .split('\n\nAfter generating')[0]
+    .split('\n\nIn addition to')[0]
+    .split('\n\nAlso provide')[0];
   let summaryText = '';
 
-  // Use any enabled Gemini free-tier text/vision key to inspect the uploaded raw house photo
-  // AND write a rich client architectural brief + accurate image prompt!
   const geminiKey = config.keys?.find((k) => k.enabled && (k.provider || 'gemini') === 'gemini');
   if (geminiKey) {
     try {
@@ -433,7 +433,7 @@ async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeT
       parts.push({
         text: `You are an expert residential architect. Based on ${
           inputBase64 ? 'the uploaded house/room photo and ' : ''
-        }this client request:\n${prompt}\n\nReturn a JSON object with exactly two string fields:\n1. "imagePrompt": a concise, ultra-vivid single-paragraph architectural image generation prompt (under 500 characters, preserving the uploaded house's roofline, proportions, and camera angle if a photo was provided).\n2. "brief": a clear bullet-point ${
+        }this client request:\n${prompt}\n\nReturn a JSON object with exactly two string fields:\n1. "imagePrompt": a concise, ultra-vivid single-paragraph architectural image generation prompt (under 450 characters, preserving the uploaded house's roofline, proportions, and camera angle if a photo was provided).\n2. "brief": a clear bullet-point ${
           botId === 'floor-plan'
             ? 'Room Schedule & Layout Breakdown'
             : 'Architectural Design Summary (materials, facade/interior upgrades, lighting)'
@@ -444,14 +444,203 @@ async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeT
         model: vModel,
         contents: [{ role: 'user', parts }],
       });
-      const rawText = (vRes.text || '').trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const rawText = (vRes.text || '')
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/```$/i, '')
+        .trim();
       const parsed = JSON.parse(rawText);
       if (parsed.imagePrompt) imagePrompt = String(parsed.imagePrompt).trim();
       if (parsed.brief) summaryText = String(parsed.brief).trim();
     } catch {
-      // Proceed cleanly with trimmed prompt
+      // Proceed cleanly with original prompt
     }
   }
+
+  return { imagePrompt, summaryText };
+}
+
+async function runCloudflareWorkersAI({ accountId, apiKey, model, prompt, inputBase64, inputMimeType, botId, config }) {
+  if (!accountId) throw new Error('Cloudflare Account ID is required.');
+  const targetModel = model || '@cf/black-forest-labs/flux-1-schnell';
+  const { imagePrompt, summaryText } = await buildVisionEnhancedPrompt({
+    prompt,
+    inputBase64,
+    inputMimeType,
+    botId,
+    config,
+  });
+
+  const payload = { prompt: imagePrompt.slice(0, 1200) };
+  if (targetModel.includes('flux-1-schnell')) {
+    payload.num_steps = 4;
+  } else if (targetModel.includes('img2img') && inputBase64) {
+    payload.image = Array.from(Buffer.from(inputBase64, 'base64'));
+    payload.strength = 0.65;
+  }
+
+  const res = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${accountId.trim()}/ai/run/${targetModel}`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    }
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Cloudflare AI (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const data = await res.json();
+    const b64 = data.result?.image;
+    if (!b64) {
+      throw new Error(data.errors?.[0]?.message || 'Cloudflare AI returned JSON without image data.');
+    }
+    return {
+      imageBase64: b64,
+      imageMime: 'image/jpeg',
+      summaryText:
+        summaryText || `Generated with Cloudflare Workers AI (${targetModel}).\n\nPrompt:\n${imagePrompt}`,
+      usedModel: targetModel,
+    };
+  }
+
+  const buf = Buffer.from(await res.arrayBuffer());
+  return {
+    imageBase64: buf.toString('base64'),
+    imageMime: contentType.startsWith('image/') ? contentType : 'image/png',
+    summaryText:
+      summaryText || `Generated with Cloudflare Workers AI (${targetModel}).\n\nPrompt:\n${imagePrompt}`,
+    usedModel: targetModel,
+  };
+}
+
+async function runNvidiaNimImage({ apiKey, model, prompt, inputBase64, inputMimeType, botId, config }) {
+  const targetModel = model || 'black-forest-labs/flux.1-schnell';
+  const { imagePrompt, summaryText } = await buildVisionEnhancedPrompt({
+    prompt,
+    inputBase64,
+    inputMimeType,
+    botId,
+    config,
+  });
+
+  const res = await fetch(`https://ai.api.nvidia.com/v1/genai/${targetModel}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      prompt: imagePrompt.slice(0, 1200),
+      width: 1024,
+      height: 768,
+      steps: targetModel.includes('schnell') ? 4 : 25,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`NVIDIA NIM (${res.status}): ${errText.slice(0, 220)}`);
+  }
+
+  const data = await res.json();
+  const b64 = data.artifacts?.[0]?.base64 || data.image;
+  if (!b64) throw new Error('NVIDIA NIM did not return image data.');
+
+  return {
+    imageBase64: b64,
+    imageMime: 'image/jpeg',
+    summaryText:
+      summaryText || `Generated with NVIDIA NIM (${targetModel}).\n\nPrompt:\n${imagePrompt}`,
+    usedModel: `nvidia/${targetModel}`,
+  };
+}
+
+async function runAIHordeImage({ apiKey, model, prompt, inputBase64, inputMimeType, botId, config }) {
+  const targetModel = model || 'Deliberate';
+  const { imagePrompt, summaryText } = await buildVisionEnhancedPrompt({
+    prompt,
+    inputBase64,
+    inputMimeType,
+    botId,
+    config,
+  });
+
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: apiKey || '0000000000',
+    'Client-Agent': 'ArchiBotStudio:1.0:web',
+  };
+
+  const submitRes = await fetch('https://stablehorde.net/api/v2/generate/async', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      prompt: imagePrompt.slice(0, 800),
+      params: {
+        width: 512,
+        height: 512,
+        steps: 20,
+        n: 1,
+      },
+      models: [targetModel],
+      nsfw: false,
+      censor_nsfw: true,
+    }),
+  });
+
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => '');
+    throw new Error(`AI Horde submit (${submitRes.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const { id } = await submitRes.json();
+  if (!id) throw new Error('AI Horde did not return a job ID.');
+
+  // Poll up to ~45 seconds
+  for (let attempt = 0; attempt < 15; attempt++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const checkRes = await fetch(`https://stablehorde.net/api/v2/generate/check/${id}`);
+    const check = await checkRes.json().catch(() => ({}));
+    if (check.faulted) throw new Error('AI Horde worker faulted while generating.');
+    if (check.done) break;
+  }
+
+  const statusRes = await fetch(`https://stablehorde.net/api/v2/generate/status/${id}`);
+  const statusData = await statusRes.json().catch(() => ({}));
+  const gen = statusData.generations?.[0];
+  if (!gen?.img) {
+    throw new Error('AI Horde timed out waiting for a free community GPU worker. Retry or add a free Cloudflare/NVIDIA key.');
+  }
+
+  const parsed = await fetchImageUrlToBase64(gen.img);
+  return {
+    imageBase64: parsed.base64,
+    imageMime: parsed.mime,
+    summaryText:
+      summaryText || `Generated on AI Horde Free Community GPU (${gen.model || targetModel}).\n\nPrompt:\n${imagePrompt}`,
+    usedModel: `aihorde/${gen.model || targetModel}`,
+  };
+}
+
+async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeType, botId, config }) {
+  const targetModel = model || 'flux';
+  const { imagePrompt, summaryText } = await buildVisionEnhancedPrompt({
+    prompt,
+    inputBase64,
+    inputMimeType,
+    botId,
+    config,
+  });
 
   // Sanitize prompt for URL path segment (slashes/newlines cause 404 on Pollinations)
   const safePrompt = imagePrompt
@@ -538,6 +727,65 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
           botId,
           config,
         });
+      }
+
+      if (provider === 'cloudflare') {
+        return runCloudflareWorkersAI({
+          accountId: keyRecord.baseUrl,
+          apiKey: keyRecord.apiKey,
+          model: keyRecord.model || '@cf/black-forest-labs/flux-1-schnell',
+          prompt,
+          inputBase64,
+          inputMimeType,
+          botId,
+          config,
+        });
+      }
+
+      if (provider === 'nvidia') {
+        return runNvidiaNimImage({
+          apiKey: keyRecord.apiKey,
+          model: keyRecord.model || 'black-forest-labs/flux.1-schnell',
+          prompt,
+          inputBase64,
+          inputMimeType,
+          botId,
+          config,
+        });
+      }
+
+      if (provider === 'aihorde') {
+        return runAIHordeImage({
+          apiKey: keyRecord.apiKey,
+          model: keyRecord.model || 'Deliberate',
+          prompt,
+          inputBase64,
+          inputMimeType,
+          botId,
+          config,
+        });
+      }
+
+      if (provider === 'together') {
+        const { imagePrompt, summaryText } = await buildVisionEnhancedPrompt({
+          prompt,
+          inputBase64,
+          inputMimeType,
+          botId,
+          config,
+        });
+        const res = await runOpenAICompatibleOrOpenRouter({
+          baseUrl: 'https://api.together.xyz/v1',
+          apiKey: keyRecord.apiKey,
+          model: keyRecord.model || 'black-forest-labs/FLUX.1-schnell-Free',
+          prompt: imagePrompt,
+          inputBase64: null,
+          inputMimeType: null,
+        });
+        return {
+          ...res,
+          summaryText: summaryText || res.summaryText,
+        };
       }
 
       if (provider === 'openrouter') {

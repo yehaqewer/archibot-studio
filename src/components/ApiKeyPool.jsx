@@ -16,13 +16,65 @@ import { api } from '../api.js';
 
 const PROVIDERS = [
   {
+    id: 'pollinations',
+    name: 'Pollinations (100% Free)',
+    badge: 'FREE FLUX',
+    color: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35',
+    keyPlaceholder: 'No key needed (leave blank for built-in free FLUX)',
+    defaultModel: 'flux',
+    hint: '100% free, no signup or card required. Automatically pairs with Gemini Free Vision!',
+    signupUrl: '',
+  },
+  {
+    id: 'cloudflare',
+    name: 'Cloudflare AI (10k Free/day)',
+    badge: 'CLOUDFLARE',
+    color: 'text-orange-300 bg-orange-500/15 border-orange-500/35',
+    keyPlaceholder: 'Cloudflare API Token (Workers AI permission)',
+    baseUrlPlaceholder: 'Cloudflare Account ID (from dashboard URL)',
+    defaultModel: '@cf/black-forest-labs/flux-1-schnell',
+    hint: '10,000 free Neurons every day with NO credit card! Supports FLUX.1-schnell & SD img2img.',
+    signupUrl: 'https://dash.cloudflare.com/',
+  },
+  {
+    id: 'aihorde',
+    name: 'AI Horde (100% Free GPU)',
+    badge: 'AI HORDE',
+    color: 'text-teal-300 bg-teal-500/15 border-teal-500/35',
+    keyPlaceholder: 'Leave blank for anonymous free key, or paste free aihorde.net key',
+    defaultModel: 'Deliberate',
+    hint: '100% free community GPU network. Register a free key at aihorde.net for faster queue priority.',
+    signupUrl: 'https://aihorde.net/register',
+  },
+  {
+    id: 'nvidia',
+    name: 'NVIDIA NIM (Free Credits)',
+    badge: 'NVIDIA NIM',
+    color: 'text-lime-300 bg-lime-500/15 border-lime-500/35',
+    keyPlaceholder: 'nvapi-... (NVIDIA Build API key)',
+    defaultModel: 'black-forest-labs/flux.1-schnell',
+    hint: 'Free API credits on signup at build.nvidia.com (no credit card) for FLUX.1-schnell & SD3.',
+    signupUrl: 'https://build.nvidia.com/',
+  },
+  {
+    id: 'together',
+    name: 'Together.ai (Free Credits)',
+    badge: 'TOGETHER',
+    color: 'text-indigo-300 bg-indigo-500/15 border-indigo-500/35',
+    keyPlaceholder: 'Together API key (api.together.xyz)',
+    defaultModel: 'black-forest-labs/FLUX.1-schnell-Free',
+    hint: 'Free starter credits on signup with FLUX.1-schnell-Free.',
+    signupUrl: 'https://api.together.xyz/',
+  },
+  {
     id: 'gemini',
     name: 'Google Gemini',
     badge: 'GEMINI',
     color: 'text-amber-300 bg-amber-500/15 border-amber-500/35',
     keyPlaceholder: 'AIzaSy... or AQ.... (Google AI Studio key)',
     defaultModel: 'gemini-nano-banana-2.1',
-    hint: 'Supports both AIzaSy and AQ keys from Google AI Studio.',
+    hint: 'Free Tier powers house photo Vision analysis & client briefs; Paid Tier unlocks Nano Banana 3.',
+    signupUrl: 'https://aistudio.google.com/apikey',
   },
   {
     id: 'openrouter',
@@ -32,24 +84,17 @@ const PROVIDERS = [
     keyPlaceholder: 'sk-or-v1-... (OpenRouter API key)',
     defaultModel: 'google/gemini-2.5-flash-image-preview',
     hint: 'One key routes to Gemini Image, FLUX, GPT-Image & more at openrouter.ai.',
+    signupUrl: 'https://openrouter.ai/keys',
   },
   {
     id: 'huggingface',
-    name: 'Hugging Face (Free)',
+    name: 'Hugging Face',
     badge: 'HUGGINGFACE',
     color: 'text-yellow-300 bg-yellow-500/15 border-yellow-500/35',
     keyPlaceholder: 'hf_... (Hugging Face Access Token)',
     defaultModel: 'black-forest-labs/FLUX.1-schnell',
-    hint: 'Free HF token generates FLUX renders (pairs automatically with Gemini free vision!).',
-  },
-  {
-    id: 'pollinations',
-    name: 'Pollinations (100% Free)',
-    badge: 'FREE FLUX',
-    color: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35',
-    keyPlaceholder: 'No key needed (built-in free provider)',
-    defaultModel: 'flux',
-    hint: '100% free image generation — pairs with Gemini Free Vision to inspect uploaded house photos!',
+    hint: 'Uses Hugging Face Inference Providers (requires HF PRO or credits).',
+    signupUrl: 'https://huggingface.co/settings/tokens',
   },
   {
     id: 'openai-compatible',
@@ -57,8 +102,10 @@ const PROVIDERS = [
     badge: 'CUSTOM',
     color: 'text-purple-300 bg-purple-500/15 border-purple-500/35',
     keyPlaceholder: 'sk-... (Gateway / Router API key)',
+    baseUrlPlaceholder: 'Base URL (e.g. https://your-router.com/v1)',
     defaultModel: 'gpt-image-1',
-    hint: 'Connect OmniRoute, LiteLLM, Together, OpenAI, or any OpenAI-compatible Base URL.',
+    hint: 'Connect OmniRoute, LiteLLM, or any OpenAI-compatible Base URL.',
+    signupUrl: '',
   },
 ];
 
@@ -67,7 +114,7 @@ function getProviderMeta(id) {
 }
 
 export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
-  const [provider, setProvider] = useState('gemini');
+  const [provider, setProvider] = useState('cloudflare');
   const [label, setLabel] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
@@ -102,17 +149,20 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
 
   const activeProviderMeta = getProviderMeta(provider);
 
+  const needsKey = provider !== 'pollinations' && provider !== 'aihorde';
+  const needsBaseUrl = provider === 'openai-compatible' || provider === 'cloudflare';
+
   const handleAddKey = async (e) => {
     e.preventDefault();
     setErrorMsg('');
-    if (!apiKey.trim()) return;
+    if (needsKey && !apiKey.trim()) return;
     setAdding(true);
     try {
       await api.addKey({
         provider,
         label: label.trim(),
         apiKey: apiKey.trim(),
-        baseUrl: provider === 'openai-compatible' ? baseUrl.trim() : '',
+        baseUrl: needsBaseUrl ? baseUrl.trim() : '',
         model: customModel.trim(),
       });
       setLabel('');
@@ -244,7 +294,19 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
           </div>
         </div>
 
-        <p className="text-xs text-zinc-400">{activeProviderMeta.hint}</p>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-xs text-zinc-400">{activeProviderMeta.hint}</p>
+          {activeProviderMeta.signupUrl && (
+            <a
+              href={activeProviderMeta.signupUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-medium text-[#E2B86B] hover:underline shrink-0"
+            >
+              Get Free Key &rarr;
+            </a>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
           <input
@@ -264,14 +326,16 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          {provider === 'openai-compatible' && (
+          {needsBaseUrl && (
             <div className="sm:col-span-6 relative">
               <Globe className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
-                type="url"
+                type="text"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="Base URL (e.g. https://your-router.com/v1)"
+                placeholder={
+                  activeProviderMeta.baseUrlPlaceholder || 'Base URL or Account ID'
+                }
                 className="w-full rounded-xl bg-[#0A0C11] border border-white/10 pl-8 pr-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60"
               />
             </div>
@@ -282,12 +346,12 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
             onChange={(e) => setCustomModel(e.target.value)}
             placeholder={`Optional Model Override (default: ${activeProviderMeta.defaultModel})`}
             className={`${
-              provider === 'openai-compatible' ? 'sm:col-span-4' : 'sm:col-span-10'
+              needsBaseUrl ? 'sm:col-span-4' : 'sm:col-span-10'
             } rounded-xl bg-[#0A0C11] border border-white/10 px-3.5 py-2.5 text-xs font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#E2B86B]/60`}
           />
           <button
             type="submit"
-            disabled={adding || !apiKey.trim()}
+            disabled={adding || (needsKey && !apiKey.trim())}
             className="sm:col-span-2 rounded-xl bg-[#E2B86B] hover:bg-[#ECC882] disabled:opacity-50 text-[#0B0D11] font-semibold text-xs py-2.5 px-4 transition cursor-pointer"
           >
             {adding ? 'Adding...' : 'Add Key'}
@@ -295,10 +359,13 @@ export default function ApiKeyPool({ settings, bots, onSettingsChanged }) {
         </div>
 
         <p className="text-[11px] text-zinc-500">
-          For permanent keys on Render Free Tier, you can also set{' '}
-          <code className="text-zinc-400">GEMINI_API_KEYS</code>,{' '}
-          <code className="text-zinc-400">OPENROUTER_API_KEYS</code>, or{' '}
-          <code className="text-zinc-400">HF_API_KEYS</code> in Render Environment Variables.
+          For permanent keys on Render Free Tier, set env vars:{' '}
+          <code className="text-zinc-400">CLOUDFLARE_ACCOUNT_ID</code> +{' '}
+          <code className="text-zinc-400">CLOUDFLARE_API_TOKEN</code>,{' '}
+          <code className="text-zinc-400">NVIDIA_API_KEYS</code>,{' '}
+          <code className="text-zinc-400">TOGETHER_API_KEYS</code>,{' '}
+          <code className="text-zinc-400">GEMINI_API_KEYS</code>, or{' '}
+          <code className="text-zinc-400">OPENROUTER_API_KEYS</code>.
         </p>
       </form>
 

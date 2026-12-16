@@ -161,10 +161,27 @@ app.get('/api/settings', (_req, res) => {
 app.post('/api/keys', (req, res) => {
   const { label, apiKey, provider, baseUrl, model } = req.body || {};
   const trimmedKey = String(apiKey || '').trim();
-  const validProviders = ['gemini', 'openrouter', 'huggingface', 'pollinations', 'openai-compatible'];
+  const validProviders = [
+    'gemini',
+    'pollinations',
+    'cloudflare',
+    'aihorde',
+    'together',
+    'nvidia',
+    'openrouter',
+    'huggingface',
+    'openai-compatible',
+  ];
   const normalizedProvider = validProviders.includes(provider) ? provider : 'gemini';
 
-  if (!trimmedKey || trimmedKey.length < 8) {
+  const finalKey =
+    normalizedProvider === 'pollinations' && !trimmedKey
+      ? 'free-public-endpoint'
+      : normalizedProvider === 'aihorde' && !trimmedKey
+        ? '0000000000'
+        : trimmedKey;
+
+  if (!finalKey || finalKey.length < 6) {
     return res.status(400).json({ error: 'Please enter a valid API key / token.' });
   }
 
@@ -174,32 +191,40 @@ app.post('/api/keys', (req, res) => {
       .status(400)
       .json({ error: 'Base URL is required for Custom OpenAI-Compatible providers (e.g. https://api.openai.com/v1).' });
   }
+  if (normalizedProvider === 'cloudflare' && !trimmedBaseUrl) {
+    return res
+      .status(400)
+      .json({ error: 'Cloudflare Account ID is required for Cloudflare Workers AI.' });
+  }
 
   const config = loadConfig();
   if (
     config.keys.some(
-      (k) => k.apiKey === trimmedKey && (k.provider || 'gemini') === normalizedProvider
+      (k) => k.apiKey === finalKey && (k.provider || 'gemini') === normalizedProvider
     )
   ) {
     return res.status(409).json({ error: 'This API key is already in your pool.' });
   }
 
-  const defaultLabelPrefix =
-    normalizedProvider === 'openrouter'
-      ? 'OpenRouter Key'
-      : normalizedProvider === 'huggingface'
-        ? 'Hugging Face Token'
-        : normalizedProvider === 'openai-compatible'
-          ? 'Custom Gateway'
-          : 'Gemini Key';
+  const labelMap = {
+    gemini: 'Gemini Key',
+    pollinations: 'Pollinations FLUX (Free)',
+    cloudflare: 'Cloudflare Workers AI',
+    aihorde: 'AI Horde Community GPU',
+    together: 'Together.ai FLUX',
+    nvidia: 'NVIDIA NIM',
+    openrouter: 'OpenRouter Key',
+    huggingface: 'Hugging Face Token',
+    'openai-compatible': 'Custom Gateway',
+  };
 
   const newKey = {
     id: uuidv4(),
-    label: String(label || '').trim() || `${defaultLabelPrefix} ${config.keys.length + 1}`,
+    label: String(label || '').trim() || `${labelMap[normalizedProvider] || 'API Key'} ${config.keys.length + 1}`,
     provider: normalizedProvider,
     baseUrl: trimmedBaseUrl,
     model: String(model || '').trim(),
-    apiKey: trimmedKey,
+    apiKey: finalKey,
     enabled: true,
     source: 'ui',
     usageCount: 0,

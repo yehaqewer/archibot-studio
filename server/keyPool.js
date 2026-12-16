@@ -145,8 +145,40 @@ export async function testSingleApiKey(keyId) {
       const res = await fetch(
         'https://image.pollinations.ai/prompt/minimalist%20house?width=256&height=256&nologo=true'
       );
-      if (!res.ok) throw new Error(`Pollinations HTTP ${res.status}`);
+      if (!res.ok && res.status !== 402 && res.status !== 429) {
+        throw new Error(`Pollinations HTTP ${res.status}`);
+      }
       infoLabel = `Pollinations Free (${keyRecord.model || 'flux'})`;
+    } else if (provider === 'cloudflare') {
+      const accountId = (keyRecord.baseUrl || '').trim();
+      if (!accountId) throw new Error('Cloudflare Account ID is required.');
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/models/search?per_page=1`,
+        { headers: { Authorization: `Bearer ${keyRecord.apiKey}` } }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.success === false) {
+        throw new Error(data.errors?.[0]?.message || `Cloudflare HTTP ${res.status}`);
+      }
+      infoLabel = `Cloudflare Workers AI (10k free neurons/day)`;
+    } else if (provider === 'aihorde') {
+      const res = await fetch('https://stablehorde.net/api/v2/find_user', {
+        headers: { apikey: keyRecord.apiKey || '0000000000' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || `AI Horde HTTP ${res.status}`);
+      infoLabel = `AI Horde (${data.username || 'Anonymous Free'})`;
+    } else if (provider === 'together') {
+      const res = await fetch('https://api.together.xyz/v1/models', {
+        headers: { Authorization: `Bearer ${keyRecord.apiKey}` },
+      });
+      if (!res.ok) throw new Error(`Together.ai HTTP ${res.status}`);
+      infoLabel = `Together.ai (${keyRecord.model || 'FLUX.1-schnell-Free'})`;
+    } else if (provider === 'nvidia') {
+      if (!keyRecord.apiKey.startsWith('nvapi-')) {
+        throw new Error('NVIDIA NIM API keys typically start with nvapi-');
+      }
+      infoLabel = `NVIDIA NIM (${keyRecord.model || 'flux.1-schnell'})`;
     } else if (provider === 'openai-compatible') {
       const base = (keyRecord.baseUrl || '').replace(/\/+$/, '');
       if (!base) throw new Error('Custom OpenAI-compatible key requires a Base URL.');

@@ -78,6 +78,21 @@ export function loadConfig() {
       prefix: 'Env HuggingFace Key',
       raw: [process.env.HF_API_KEYS || '', process.env.HF_TOKEN || ''].join(','),
     },
+    {
+      provider: 'together',
+      prefix: 'Env Together Key',
+      raw: [process.env.TOGETHER_API_KEYS || '', process.env.TOGETHER_API_KEY || ''].join(','),
+    },
+    {
+      provider: 'nvidia',
+      prefix: 'Env NVIDIA NIM Key',
+      raw: [process.env.NVIDIA_API_KEYS || '', process.env.NVIDIA_API_KEY || ''].join(','),
+    },
+    {
+      provider: 'aihorde',
+      prefix: 'Env AI Horde Key',
+      raw: [process.env.AIHORDE_API_KEYS || '', process.env.AIHORDE_API_KEY || ''].join(','),
+    },
   ];
 
   let changed = false;
@@ -118,7 +133,32 @@ export function loadConfig() {
     }
   }
 
-  // Always include a built-in 100% Free Pollinations FLUX fallback provider if none exists
+  // Merge Cloudflare Workers AI from env if present
+  if (process.env.CLOUDFLARE_API_TOKEN && process.env.CLOUDFLARE_ACCOUNT_ID) {
+    const cfToken = process.env.CLOUDFLARE_API_TOKEN.trim();
+    const cfAccount = process.env.CLOUDFLARE_ACCOUNT_ID.trim();
+    if (!config.keys.some((k) => k.provider === 'cloudflare' && k.apiKey === cfToken)) {
+      config.keys.push({
+        id: uuidv4(),
+        label: 'Env Cloudflare Workers AI',
+        provider: 'cloudflare',
+        baseUrl: cfAccount,
+        model: '@cf/black-forest-labs/flux-1-schnell',
+        apiKey: cfToken,
+        enabled: true,
+        source: 'env',
+        usageCount: 0,
+        errorCount: 0,
+        lastUsedAt: null,
+        lastError: null,
+        status: 'untested',
+        createdAt: new Date().toISOString(),
+      });
+      changed = true;
+    }
+  }
+
+  // Always include built-in 100% Free Pollinations FLUX + AI Horde Community GPU fallbacks
   if (!config.keys.some((k) => k.provider === 'pollinations')) {
     config.keys.push({
       id: 'builtin-pollinations-free',
@@ -127,6 +167,26 @@ export function loadConfig() {
       baseUrl: 'https://image.pollinations.ai',
       model: 'flux',
       apiKey: 'free-public-endpoint',
+      enabled: true,
+      source: 'builtin',
+      usageCount: 0,
+      errorCount: 0,
+      lastUsedAt: null,
+      lastError: null,
+      status: 'healthy',
+      createdAt: new Date().toISOString(),
+    });
+    changed = true;
+  }
+
+  if (!config.keys.some((k) => k.provider === 'aihorde')) {
+    config.keys.push({
+      id: 'builtin-aihorde-free',
+      label: 'AI Horde Community GPU (100% Free)',
+      provider: 'aihorde',
+      baseUrl: 'https://stablehorde.net',
+      model: 'Deliberate',
+      apiKey: '0000000000',
       enabled: true,
       source: 'builtin',
       usageCount: 0,
