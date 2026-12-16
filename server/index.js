@@ -161,7 +161,7 @@ app.get('/api/settings', (_req, res) => {
 app.post('/api/keys', (req, res) => {
   const { label, apiKey, provider, baseUrl, model } = req.body || {};
   const trimmedKey = String(apiKey || '').trim();
-  const validProviders = ['gemini', 'openrouter', 'huggingface', 'openai-compatible'];
+  const validProviders = ['gemini', 'openrouter', 'huggingface', 'pollinations', 'openai-compatible'];
   const normalizedProvider = validProviders.includes(provider) ? provider : 'gemini';
 
   if (!trimmedKey || trimmedKey.length < 8) {

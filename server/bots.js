@@ -408,6 +408,79 @@ async function runHuggingFaceImage({ apiKey, model, prompt, inputBase64, inputMi
   throw new Error(`Hugging Face Inference Providers failed: ${lastErr?.message || 'Unknown error'}`);
 }
 
+async function runPollinationsFreeImage({ model, prompt, inputBase64, inputMimeType, botId, config }) {
+  const targetModel = model || 'flux';
+  let imagePrompt = prompt.split('\n\nAfter generating')[0].split('\n\nIn addition to')[0].split('\n\nAlso provide')[0];
+  let summaryText = '';
+
+  // Use any enabled Gemini free-tier text/vision key to inspect the uploaded raw house photo
+  // AND write a rich client architectural brief + accurate image prompt!
+  const geminiKey = config.keys?.find((k) => k.enabled && (k.provider || 'gemini') === 'gemini');
+  if (geminiKey) {
+    try {
+      const { GoogleGenAI } = await import('@google/genai');
+      const visionAi = new GoogleGenAI({ apiKey: geminiKey.apiKey });
+      const vModel = config.models?.visionModel || 'gemini-3.5-flash-lite';
+      const parts = [];
+      if (inputBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: inputMimeType || 'image/jpeg',
+            data: inputBase64,
+          },
+        });
+      }
+      parts.push({
+        text: `You are an expert residential architect. Based on ${
+          inputBase64 ? 'the uploaded house/room photo and ' : ''
+        }this client request:\n${prompt}\n\nReturn a JSON object with exactly two string fields:\n1. "imagePrompt": a concise, ultra-vivid single-paragraph architectural image generation prompt (under 500 characters, preserving the uploaded house's roofline, proportions, and camera angle if a photo was provided).\n2. "brief": a clear bullet-point ${
+          botId === 'floor-plan'
+            ? 'Room Schedule & Layout Breakdown'
+            : 'Architectural Design Summary (materials, facade/interior upgrades, lighting)'
+        } for the client.\nReturn ONLY valid JSON.`,
+      });
+
+      const vRes = await visionAi.models.generateContent({
+        model: vModel,
+        contents: [{ role: 'user', parts }],
+      });
+      const rawText = (vRes.text || '').trim().replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(rawText);
+      if (parsed.imagePrompt) imagePrompt = String(parsed.imagePrompt).trim();
+      if (parsed.brief) summaryText = String(parsed.brief).trim();
+    } catch {
+      // Proceed cleanly with trimmed prompt
+    }
+  }
+
+  const encoded = encodeURIComponent(imagePrompt.slice(0, 700));
+  const seed = Math.floor(Math.random() * 1000000);
+  const url = `https://image.pollinations.ai/prompt/${encoded}?model=${encodeURIComponent(
+    targetModel
+  )}&width=1024&height=768&seed=${seed}&nologo=true`;
+
+  const res = await fetch(url);
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Pollinations (${res.status}): ${errText.slice(0, 180)}`);
+  }
+
+  const mime = res.headers.get('content-type') || 'image/jpeg';
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.byteLength < 2000) {
+    throw new Error('Pollinations returned an empty or invalid image.');
+  }
+
+  return {
+    imageBase64: buf.toString('base64'),
+    imageMime: mime,
+    summaryText:
+      summaryText ||
+      `Generated with Pollinations Free (${targetModel}).\n\nArchitectural Prompt:\n${imagePrompt}`,
+    usedModel: `pollinations/${targetModel}`,
+  };
+}
+
 export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, options, onProgress }) {
   const bot = getBotById(botId);
   if (!bot) throw new Error(`Unknown bot: ${botId}`);
@@ -439,6 +512,17 @@ export async function runBotJob({ jobId, botId, inputFilePath, inputMimeType, op
   const { result, usedKey } = await executeWithKeyPool(
     botId,
     async ({ ai, keyRecord, provider, config }) => {
+      if (provider === 'pollinations') {
+        return runPollinationsFreeImage({
+          model: keyRecord.model || 'flux',
+          prompt,
+          inputBase64,
+          inputMimeType,
+          botId,
+          config,
+        });
+      }
+
       if (provider === 'openrouter') {
         const model = keyRecord.model || 'google/gemini-2.5-flash-image-preview';
         return runOpenAICompatibleOrOpenRouter({

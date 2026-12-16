@@ -43,6 +43,15 @@ const PROVIDERS = [
     hint: 'Free HF token generates FLUX renders (pairs automatically with Gemini free vision!).',
   },
   {
+    id: 'pollinations',
+    name: 'Pollinations (100% Free)',
+    badge: 'FREE FLUX',
+    color: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/35',
+    keyPlaceholder: 'No key needed (built-in free provider)',
+    defaultModel: 'flux',
+    hint: '100% free image generation — pairs with Gemini Free Vision to inspect uploaded house photos!',
+  },
+  {
     id: 'openai-compatible',
     name: 'Custom Router / OpenAI',
     badge: 'CUSTOM',

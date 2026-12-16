@@ -118,6 +118,27 @@ export function loadConfig() {
     }
   }
 
+  // Always include a built-in 100% Free Pollinations FLUX fallback provider if none exists
+  if (!config.keys.some((k) => k.provider === 'pollinations')) {
+    config.keys.push({
+      id: 'builtin-pollinations-free',
+      label: 'Pollinations FLUX (100% Free)',
+      provider: 'pollinations',
+      baseUrl: 'https://image.pollinations.ai',
+      model: 'flux',
+      apiKey: 'free-public-endpoint',
+      enabled: true,
+      source: 'builtin',
+      usageCount: 0,
+      errorCount: 0,
+      lastUsedAt: null,
+      lastError: null,
+      status: 'healthy',
+      createdAt: new Date().toISOString(),
+    });
+    changed = true;
+  }
+
   if (changed || !fs.existsSync(CONFIG_FILE)) {
     saveConfig(config);
   }

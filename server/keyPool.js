@@ -141,6 +141,12 @@ export async function testSingleApiKey(keyId) {
         throw new Error(data.error || `Hugging Face HTTP ${res.status}`);
       }
       infoLabel = `Hugging Face (@${data.name || 'verified'})`;
+    } else if (provider === 'pollinations') {
+      const res = await fetch(
+        'https://image.pollinations.ai/prompt/minimalist%20house?width=256&height=256&nologo=true'
+      );
+      if (!res.ok) throw new Error(`Pollinations HTTP ${res.status}`);
+      infoLabel = `Pollinations Free (${keyRecord.model || 'flux'})`;
     } else if (provider === 'openai-compatible') {
       const base = (keyRecord.baseUrl || '').replace(/\/+$/, '');
       if (!base) throw new Error('Custom OpenAI-compatible key requires a Base URL.');
